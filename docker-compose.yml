@@ -210,7 +210,7 @@ services:
     working_dir: /app/dashboard
     command: >
       bash -c "
-        pip install flask flask-cors pyhive[hive] thrift thrift-sasl --quiet &&
+        pip install -r requirements.txt --quiet &&
         python app.py
       "
     ports:

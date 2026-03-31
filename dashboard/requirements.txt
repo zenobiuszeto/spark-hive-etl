@@ -1,5 +1,4 @@
 flask==3.0.3
 flask-cors==4.0.1
-pyhive[hive]==0.7.0
+pyhive==0.7.0
 thrift==0.16.0
-thrift-sasl==0.4.3
