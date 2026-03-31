@@ -1,0 +1,1235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8"/>
+<meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>Spark · Hive ETL Dashboard</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/Chart.js/4.4.1/chart.umd.min.js"></script>
+<style>
+/* ── Reset & tokens ─────────────────────────────────────────────────────────── */
+*,*::before,*::after{box-sizing:border-box;margin:0;padding:0}
+:root{
+  --bg:#0f1117;--surface:#1a1d27;--surface2:#232737;--border:#2a2d3e;
+  --accent:#6c63ff;--accent2:#00d2ff;--green:#22c55e;--yellow:#f59e0b;
+  --red:#ef4444;--text:#e2e8f0;--muted:#8892a4;
+  --font:'Inter',system-ui,sans-serif;
+}
+body{background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px;line-height:1.6;min-height:100vh}
+
+/* ── Layout ──────────────────────────────────────────────────────────────────── */
+.app{display:grid;grid-template-columns:220px 1fr;min-height:100vh}
+.sidebar{background:var(--surface);border-right:1px solid var(--border);padding:0;display:flex;flex-direction:column;position:sticky;top:0;height:100vh;overflow-y:auto}
+.main{padding:24px;overflow-x:hidden}
+
+/* ── Sidebar ─────────────────────────────────────────────────────────────────── */
+.logo{padding:20px 20px 16px;border-bottom:1px solid var(--border)}
+.logo h1{font-size:15px;font-weight:700;color:var(--text);letter-spacing:.5px}
+.logo p{font-size:11px;color:var(--muted);margin-top:2px}
+.logo .spark{color:var(--accent)}
+.logo .hive{color:var(--yellow)}
+nav{padding:12px 0;flex:1}
+.nav-section{padding:8px 16px 4px;font-size:10px;font-weight:600;color:var(--muted);text-transform:uppercase;letter-spacing:.8px}
+.nav-item{display:flex;align-items:center;gap:10px;padding:9px 20px;cursor:pointer;color:var(--muted);font-size:13px;border-left:3px solid transparent;transition:all .15s}
+.nav-item:hover{background:rgba(108,99,255,.08);color:var(--text)}
+.nav-item.active{background:rgba(108,99,255,.12);color:var(--accent);border-left-color:var(--accent);font-weight:600}
+.nav-item .icon{width:16px;text-align:center;font-size:15px;flex-shrink:0}
+.status-dot{width:7px;height:7px;border-radius:50%;flex-shrink:0;margin-left:auto}
+.dot-green{background:var(--green);box-shadow:0 0 6px var(--green)}
+.dot-yellow{background:var(--yellow)}
+.dot-red{background:var(--red)}
+
+/* ── Header ──────────────────────────────────────────────────────────────────── */
+.page-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:24px}
+.page-title{font-size:20px;font-weight:700}
+.page-subtitle{font-size:12px;color:var(--muted);margin-top:2px}
+.header-actions{display:flex;align-items:center;gap:10px}
+.badge{padding:4px 10px;border-radius:20px;font-size:11px;font-weight:600}
+.badge-mock{background:rgba(245,158,11,.15);color:var(--yellow);border:1px solid rgba(245,158,11,.3)}
+.badge-live{background:rgba(34,197,94,.15);color:var(--green);border:1px solid rgba(34,197,94,.3)}
+.btn{padding:8px 14px;border-radius:8px;border:1px solid var(--border);background:var(--surface2);color:var(--text);font-size:12px;cursor:pointer;display:flex;align-items:center;gap:6px;transition:all .15s;font-family:var(--font)}
+.btn:hover{border-color:var(--accent);color:var(--accent)}
+.btn-primary{background:var(--accent);border-color:var(--accent);color:#fff}
+.btn-primary:hover{background:#574fd6;color:#fff}
+
+/* ── Tabs ────────────────────────────────────────────────────────────────────── */
+.page{display:none}
+.page.active{display:block}
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border);margin-bottom:20px}
+.tab{padding:8px 16px;cursor:pointer;color:var(--muted);font-size:13px;border-bottom:2px solid transparent;transition:all .15s;margin-bottom:-1px}
+.tab:hover{color:var(--text)}
+.tab.active{color:var(--accent);border-bottom-color:var(--accent);font-weight:600}
+
+/* ── KPI cards ───────────────────────────────────────────────────────────────── */
+.kpi-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:16px;margin-bottom:24px}
+.kpi-card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:18px 20px;position:relative;overflow:hidden}
+.kpi-card::before{content:'';position:absolute;top:0;left:0;right:0;height:3px}
+.kpi-card.green::before{background:linear-gradient(90deg,var(--green),#16a34a)}
+.kpi-card.blue::before{background:linear-gradient(90deg,var(--accent),var(--accent2))}
+.kpi-card.yellow::before{background:linear-gradient(90deg,var(--yellow),#d97706)}
+.kpi-card.red::before{background:linear-gradient(90deg,var(--red),#dc2626)}
+.kpi-label{font-size:11px;color:var(--muted);font-weight:500;text-transform:uppercase;letter-spacing:.5px;margin-bottom:8px}
+.kpi-value{font-size:26px;font-weight:700;line-height:1.1}
+.kpi-sub{font-size:11px;color:var(--muted);margin-top:6px}
+.kpi-trend{font-size:11px;font-weight:600;margin-top:4px}
+.trend-up{color:var(--green)}
+.trend-down{color:var(--red)}
+
+/* ── Grid helpers ────────────────────────────────────────────────────────────── */
+.grid-2{display:grid;grid-template-columns:1fr 1fr;gap:20px}
+.grid-3{display:grid;grid-template-columns:1fr 1fr 1fr;gap:20px}
+
+/* ── Cards ───────────────────────────────────────────────────────────────────── */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:12px;padding:20px;margin-bottom:20px}
+.card-header{display:flex;align-items:center;justify-content:space-between;margin-bottom:16px}
+.card-title{font-size:14px;font-weight:600}
+.card-subtitle{font-size:11px;color:var(--muted);margin-top:2px}
+.chart-wrap{position:relative;height:260px}
+.chart-wrap-sm{position:relative;height:200px}
+
+/* ── Pipeline flow ───────────────────────────────────────────────────────────── */
+.pipeline-flow{display:flex;align-items:center;gap:0;padding:20px 0;overflow-x:auto}
+.stage{flex:1;min-width:160px;text-align:center;position:relative}
+.stage-box{background:var(--surface2);border:1px solid var(--border);border-radius:12px;padding:20px 16px;position:relative;transition:all .3s;cursor:default}
+.stage-box.completed{border-color:var(--green);box-shadow:0 0 20px rgba(34,197,94,.15)}
+.stage-box.running{border-color:var(--accent);box-shadow:0 0 20px rgba(108,99,255,.2)}
+.stage-box.pending{opacity:.5}
+.stage-icon{font-size:28px;margin-bottom:8px}
+.stage-name{font-size:13px;font-weight:700;margin-bottom:4px}
+.stage-status{font-size:11px;padding:3px 8px;border-radius:12px;display:inline-block;margin-bottom:8px;font-weight:500}
+.status-completed{background:rgba(34,197,94,.15);color:var(--green)}
+.status-running{background:rgba(108,99,255,.15);color:var(--accent)}
+.status-pending{background:rgba(136,146,164,.1);color:var(--muted)}
+.stage-meta{font-size:11px;color:var(--muted)}
+.stage-arrow{font-size:20px;color:var(--border);padding:0 8px;flex-shrink:0;align-self:center}
+.stage-arrow.active{color:var(--green)}
+
+/* ── Progress bar ────────────────────────────────────────────────────────────── */
+.progress-bar-wrap{background:var(--surface2);border-radius:6px;height:8px;overflow:hidden;margin-top:10px}
+.progress-bar{height:100%;border-radius:6px;transition:width .5s ease}
+.progress-green{background:linear-gradient(90deg,var(--green),#16a34a)}
+.progress-blue{background:linear-gradient(90deg,var(--accent),var(--accent2))}
+.progress-yellow{background:linear-gradient(90deg,var(--yellow),#d97706)}
+
+/* ── DQ rules table ──────────────────────────────────────────────────────────── */
+.dq-rules{display:flex;flex-direction:column;gap:10px}
+.dq-rule{display:flex;align-items:center;gap:12px}
+.dq-rule-name{font-size:12px;color:var(--muted);width:200px;flex-shrink:0;font-family:monospace}
+.dq-rule-bar-wrap{flex:1;height:6px;background:var(--surface2);border-radius:3px;overflow:hidden}
+.dq-rule-bar{height:100%;border-radius:3px;background:var(--green)}
+.dq-rule-bar.warn{background:var(--yellow)}
+.dq-rule-bar.fail{background:var(--red)}
+.dq-rule-count{font-size:11px;color:var(--muted);width:60px;text-align:right;flex-shrink:0}
+.dq-rule-pass{font-size:11px;font-weight:600;width:44px;text-align:right;flex-shrink:0}
+
+/* ── Table ───────────────────────────────────────────────────────────────────── */
+.table-wrap{overflow-x:auto;margin-top:4px}
+table{width:100%;border-collapse:collapse;font-size:12px}
+th{text-align:left;padding:8px 12px;border-bottom:1px solid var(--border);color:var(--muted);font-weight:500;font-size:11px;text-transform:uppercase;letter-spacing:.4px;white-space:nowrap}
+td{padding:8px 12px;border-bottom:1px solid rgba(42,45,62,.5);color:var(--text)}
+tr:hover td{background:rgba(108,99,255,.04)}
+tr:last-child td{border-bottom:none}
+.pill{padding:2px 8px;border-radius:10px;font-size:10px;font-weight:600;white-space:nowrap}
+
+/* ── Query runner ────────────────────────────────────────────────────────────── */
+.query-runner{background:var(--surface);border:1px solid var(--border);border-radius:12px;overflow:hidden;margin-bottom:20px}
+.qr-header{background:var(--surface2);padding:12px 16px;display:flex;align-items:center;gap:12px;border-bottom:1px solid var(--border)}
+.qr-title{font-size:13px;font-weight:600;flex:1}
+.qr-preset-wrap{display:flex;gap:8px;flex-wrap:wrap;padding:12px 16px;border-bottom:1px solid var(--border)}
+.qr-preset{padding:5px 12px;border-radius:20px;border:1px solid var(--border);background:transparent;color:var(--muted);font-size:11px;cursor:pointer;transition:all .15s;font-family:var(--font)}
+.qr-preset:hover,.qr-preset.active{background:rgba(108,99,255,.12);color:var(--accent);border-color:var(--accent)}
+.qr-body{padding:16px}
+textarea{width:100%;background:var(--surface2);border:1px solid var(--border);border-radius:8px;color:var(--text);font-family:'JetBrains Mono','Fira Code',monospace;font-size:12px;padding:12px;resize:vertical;min-height:90px;outline:none;transition:border-color .15s;line-height:1.6}
+textarea:focus{border-color:var(--accent)}
+.qr-actions{display:flex;align-items:center;gap:10px;margin-top:10px}
+.qr-result{margin-top:16px;border:1px solid var(--border);border-radius:8px;overflow:hidden}
+.qr-result-header{background:var(--surface2);padding:8px 14px;font-size:11px;color:var(--muted);display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border)}
+.qr-result-body{overflow-x:auto;max-height:320px;overflow-y:auto}
+.qr-empty{padding:24px;text-align:center;color:var(--muted);font-size:13px}
+.qr-loading{padding:24px;text-align:center;color:var(--accent);font-size:13px}
+.qr-error{padding:12px 16px;color:var(--red);font-size:12px;font-family:monospace}
+
+/* ── Run history ─────────────────────────────────────────────────────────────── */
+.run-row{display:flex;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid rgba(42,45,62,.5)}
+.run-row:last-child{border-bottom:none}
+.run-id{font-family:monospace;font-size:11px;color:var(--accent);flex:1}
+.run-ts{font-size:11px;color:var(--muted);width:130px}
+.run-pass{font-size:12px;font-weight:600;color:var(--green);width:80px;text-align:right}
+.run-rate{font-size:11px;color:var(--muted);width:60px;text-align:right}
+
+/* ── Sparklines ──────────────────────────────────────────────────────────────── */
+.sparkline-wrap{height:40px;width:100%}
+
+/* ── Misc ────────────────────────────────────────────────────────────────────── */
+.divider{border:none;border-top:1px solid var(--border);margin:20px 0}
+.text-sm{font-size:12px}
+.text-muted{color:var(--muted)}
+.mt-16{margin-top:16px}
+.flex{display:flex}
+.items-center{align-items:center}
+.gap-8{gap:8px}
+.loading-spin{display:inline-block;width:14px;height:14px;border:2px solid var(--border);border-top-color:var(--accent);border-radius:50%;animation:spin .6s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+@keyframes pulse{0%,100%{opacity:1}50%{opacity:.5}}
+.animate-pulse{animation:pulse 2s ease-in-out infinite}
+.tooltip{position:relative}
+.tooltip:hover::after{content:attr(data-tip);position:absolute;bottom:calc(100% + 6px);left:50%;transform:translateX(-50%);background:#1e2130;border:1px solid var(--border);padding:4px 8px;border-radius:6px;font-size:11px;white-space:nowrap;color:var(--text);z-index:100;pointer-events:none}
+
+/* ── Responsive ──────────────────────────────────────────────────────────────── */
+@media(max-width:900px){
+  .app{grid-template-columns:1fr}
+  .sidebar{position:static;height:auto;flex-direction:row;flex-wrap:wrap}
+  .grid-2,.grid-3{grid-template-columns:1fr}
+}
+</style>
+</head>
+<body>
+<div class="app">
+
+<!-- ══ SIDEBAR ════════════════════════════════════════════════════════════════ -->
+<aside class="sidebar">
+  <div class="logo">
+    <h1>⚡ <span class="spark">Spark</span> · <span class="hive">Hive</span> ETL</h1>
+    <p>Accounts Pipeline Dashboard</p>
+  </div>
+  <nav>
+    <div class="nav-section">Monitor</div>
+    <div class="nav-item active" onclick="showPage('overview')">
+      <span class="icon">📊</span> Overview
+      <span id="hive-dot" class="status-dot dot-yellow"></span>
+    </div>
+    <div class="nav-item" onclick="showPage('pipeline')">
+      <span class="icon">🔄</span> Pipeline Stages
+    </div>
+    <div class="nav-item" onclick="showPage('dq')">
+      <span class="icon">🛡️</span> Data Quality
+    </div>
+    <div class="nav-section">Analyse</div>
+    <div class="nav-item" onclick="showPage('accounts')">
+      <span class="icon">🏦</span> Accounts
+    </div>
+    <div class="nav-item" onclick="showPage('risk')">
+      <span class="icon">⚠️</span> Risk & Balances
+    </div>
+    <div class="nav-item" onclick="showPage('geo')">
+      <span class="icon">🌍</span> Geography
+    </div>
+    <div class="nav-section">Query</div>
+    <div class="nav-item" onclick="showPage('query')">
+      <span class="icon">💻</span> SQL Runner
+    </div>
+  </nav>
+</aside>
+
+<!-- ══ MAIN ═══════════════════════════════════════════════════════════════════ -->
+<main class="main">
+
+<!-- ── OVERVIEW ──────────────────────────────────────────────────────────────── -->
+<div id="page-overview" class="page active">
+  <div class="page-header">
+    <div>
+      <div class="page-title">Overview</div>
+      <div class="page-subtitle">Latest ETL run summary</div>
+    </div>
+    <div class="header-actions">
+      <span id="hive-badge" class="badge badge-mock">⬤ Mock Data</span>
+      <button class="btn" onclick="refreshAll()">↻ Refresh</button>
+    </div>
+  </div>
+
+  <!-- KPIs -->
+  <div class="kpi-grid">
+    <div class="kpi-card blue">
+      <div class="kpi-label">Total Records</div>
+      <div class="kpi-value" id="kpi-total">—</div>
+      <div class="kpi-sub">Extracted from CSV</div>
+    </div>
+    <div class="kpi-card green">
+      <div class="kpi-label">DQ Passed</div>
+      <div class="kpi-value" id="kpi-passed">—</div>
+      <div class="kpi-sub" id="kpi-pass-rate">Pass rate —</div>
+    </div>
+    <div class="kpi-card red">
+      <div class="kpi-label">DQ Failed</div>
+      <div class="kpi-value" id="kpi-failed">—</div>
+      <div class="kpi-sub">→ Quarantine table</div>
+    </div>
+    <div class="kpi-card yellow">
+      <div class="kpi-label">Last Run</div>
+      <div class="kpi-value" style="font-size:16px" id="kpi-runid">—</div>
+      <div class="kpi-sub" id="kpi-runds">—</div>
+    </div>
+  </div>
+
+  <!-- Pipeline mini-flow + DQ pass bar -->
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header">
+        <div>
+          <div class="card-title">Pipeline Stages</div>
+          <div class="card-subtitle">Latest run</div>
+        </div>
+        <button class="btn" onclick="showPage('pipeline')">Details →</button>
+      </div>
+      <div id="mini-pipeline"></div>
+    </div>
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">DQ Pass Rate</div>
+      </div>
+      <div class="chart-wrap"><canvas id="chart-dq-donut"></canvas></div>
+    </div>
+  </div>
+
+  <!-- Balance tier + Risk band side by side -->
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header"><div class="card-title">Balance Tier Distribution</div></div>
+      <div class="chart-wrap"><canvas id="chart-balance-tier"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">Risk Band Distribution</div></div>
+      <div class="chart-wrap"><canvas id="chart-risk-band"></canvas></div>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── PIPELINE STAGES ───────────────────────────────────────────────────────── -->
+<div id="page-pipeline" class="page">
+  <div class="page-header">
+    <div>
+      <div class="page-title">Pipeline Stages</div>
+      <div class="page-subtitle">Extract → Transform → Load flow</div>
+    </div>
+  </div>
+
+  <!-- Stage flow -->
+  <div class="card">
+    <div class="card-header"><div class="card-title">ETL Flow</div></div>
+    <div class="pipeline-flow" id="pipeline-flow-full"></div>
+  </div>
+
+  <!-- Stage details cards -->
+  <div class="grid-3" id="stage-detail-cards"></div>
+
+  <!-- Run history -->
+  <div class="card">
+    <div class="card-header">
+      <div class="card-title">Run History</div>
+    </div>
+    <div id="run-history-list"></div>
+  </div>
+</div>
+
+
+<!-- ── DATA QUALITY ───────────────────────────────────────────────────────────── -->
+<div id="page-dq" class="page">
+  <div class="page-header">
+    <div>
+      <div class="page-title">Data Quality</div>
+      <div class="page-subtitle">Validation rules & quarantine analysis</div>
+    </div>
+  </div>
+
+  <!-- DQ summary cards -->
+  <div class="kpi-grid">
+    <div class="kpi-card green">
+      <div class="kpi-label">DQ Pass Rate</div>
+      <div class="kpi-value" id="dq-pass-rate">—</div>
+      <div class="kpi-sub">Mandatory rules</div>
+    </div>
+    <div class="kpi-card red">
+      <div class="kpi-label">Quarantine Records</div>
+      <div class="kpi-value" id="dq-quarantine">—</div>
+      <div class="kpi-sub">Needs investigation</div>
+    </div>
+    <div class="kpi-card yellow">
+      <div class="kpi-label">Rules Checked</div>
+      <div class="kpi-value">9</div>
+      <div class="kpi-sub">5 mandatory, 4 advisory</div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header">
+        <div class="card-title">Rule Failure Counts</div>
+        <div class="card-subtitle">Failures across all quarantine records</div>
+      </div>
+      <div id="dq-rules-display" class="dq-rules"></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">DQ Failure Breakdown</div></div>
+      <div class="chart-wrap"><canvas id="chart-dq-rules"></canvas></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><div class="card-title">DQ Rule Reference</div></div>
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Rule</th><th>Mandatory</th><th>Description</th><th>Action on Fail</th></tr></thead>
+        <tbody>
+          <tr><td><code>dq_valid_account_id</code></td><td><span class="pill" style="background:rgba(239,68,68,.15);color:var(--red)">✓ Mandatory</span></td><td>Non-null, non-empty UUID</td><td>Quarantine</td></tr>
+          <tr><td><code>dq_valid_customer_id</code></td><td><span class="pill" style="background:rgba(239,68,68,.15);color:var(--red)">✓ Mandatory</span></td><td>Non-null UUID</td><td>Quarantine</td></tr>
+          <tr><td><code>dq_valid_account_type</code></td><td><span class="pill" style="background:rgba(239,68,68,.15);color:var(--red)">✓ Mandatory</span></td><td>CHECKING|SAVINGS|CREDIT|LOAN|INVESTMENT</td><td>Quarantine</td></tr>
+          <tr><td><code>dq_valid_account_status</code></td><td><span class="pill" style="background:rgba(239,68,68,.15);color:var(--red)">✓ Mandatory</span></td><td>ACTIVE|INACTIVE|SUSPENDED|CLOSED</td><td>Quarantine</td></tr>
+          <tr><td><code>dq_valid_balance</code></td><td><span class="pill" style="background:rgba(239,68,68,.15);color:var(--red)">✓ Mandatory</span></td><td>Parseable as DOUBLE after stripping $,€,£</td><td>Quarantine</td></tr>
+          <tr><td><code>dq_valid_open_date</code></td><td><span class="pill" style="background:rgba(239,68,68,.15);color:var(--red)">✓ Mandatory</span></td><td>Parseable in 2 date formats</td><td>Quarantine</td></tr>
+          <tr><td><code>dq_valid_email</code></td><td><span class="pill" style="background:rgba(34,197,94,.15);color:var(--green)">Advisory</span></td><td>RFC-5321 pattern match</td><td>Flag only</td></tr>
+          <tr><td><code>dq_valid_risk_score</code></td><td><span class="pill" style="background:rgba(34,197,94,.15);color:var(--green)">Advisory</span></td><td>Integer 1–100 or NULL</td><td>Flag only</td></tr>
+          <tr><td><code>dq_valid_currency</code></td><td><span class="pill" style="background:rgba(34,197,94,.15);color:var(--green)">Advisory</span></td><td>USD|EUR|GBP|CAD|AUD</td><td>Flag only</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+
+<!-- ── ACCOUNTS ───────────────────────────────────────────────────────────────── -->
+<div id="page-accounts" class="page">
+  <div class="page-header">
+    <div>
+      <div class="page-title">Accounts Analytics</div>
+      <div class="page-subtitle">Distribution by type, tier, and time</div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header"><div class="card-title">Accounts by Type</div></div>
+      <div class="chart-wrap"><canvas id="chart-acct-type"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">Monthly Openings Trend</div></div>
+      <div class="chart-wrap"><canvas id="chart-monthly"></canvas></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><div class="card-title">Top 10 Cities by Deposits</div></div>
+    <div id="city-table"></div>
+  </div>
+</div>
+
+
+<!-- ── RISK & BALANCES ────────────────────────────────────────────────────────── -->
+<div id="page-risk" class="page">
+  <div class="page-header">
+    <div>
+      <div class="page-title">Risk & Balances</div>
+      <div class="page-subtitle">KYC compliance, overdrawn accounts, credit utilisation</div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header"><div class="card-title">KYC Compliance by Country</div></div>
+      <div class="chart-wrap"><canvas id="chart-kyc"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">Overdrawn Accounts</div></div>
+      <div class="chart-wrap"><canvas id="chart-overdrawn"></canvas></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header">
+      <div class="card-title">KYC Compliance Detail</div>
+    </div>
+    <div id="kyc-detail-table"></div>
+  </div>
+</div>
+
+
+<!-- ── GEOGRAPHY ──────────────────────────────────────────────────────────────── -->
+<div id="page-geo" class="page">
+  <div class="page-header">
+    <div>
+      <div class="page-title">Geography</div>
+      <div class="page-subtitle">Account distribution across countries</div>
+    </div>
+  </div>
+
+  <div class="grid-2">
+    <div class="card">
+      <div class="card-header"><div class="card-title">Accounts by Country</div></div>
+      <div class="chart-wrap"><canvas id="chart-country"></canvas></div>
+    </div>
+    <div class="card">
+      <div class="card-header"><div class="card-title">Total Balance by Country (M)</div></div>
+      <div class="chart-wrap"><canvas id="chart-country-balance"></canvas></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="card-header"><div class="card-title">Country Summary</div></div>
+    <div id="geo-table"></div>
+  </div>
+</div>
+
+
+<!-- ── SQL RUNNER ─────────────────────────────────────────────────────────────── -->
+<div id="page-query" class="page">
+  <div class="page-header">
+    <div>
+      <div class="page-title">SQL Query Runner</div>
+      <div class="page-subtitle">Run HiveQL against etl_accounts</div>
+    </div>
+  </div>
+
+  <div class="query-runner">
+    <div class="qr-header">
+      <span class="qr-title">💻 HiveQL Editor</span>
+      <span id="qr-hive-status" class="badge badge-mock">Mock Mode</span>
+    </div>
+    <div class="qr-preset-wrap">
+      <span style="font-size:11px;color:var(--muted);align-self:center;margin-right:4px">Presets:</span>
+      <button class="qr-preset" onclick="setPreset('balance_tier')">Balance Tiers</button>
+      <button class="qr-preset" onclick="setPreset('risk')">Risk Bands</button>
+      <button class="qr-preset" onclick="setPreset('kyc')">KYC Compliance</button>
+      <button class="qr-preset" onclick="setPreset('overdrawn')">Overdrawn</button>
+      <button class="qr-preset" onclick="setPreset('monthly')">Monthly Trend</button>
+      <button class="qr-preset" onclick="setPreset('dq')">DQ Metrics</button>
+      <button class="qr-preset" onclick="setPreset('top_cities')">Top Cities</button>
+      <button class="qr-preset" onclick="setPreset('custom')">Custom</button>
+    </div>
+    <div class="qr-body">
+      <textarea id="sql-input" placeholder="SELECT country, account_type, COUNT(*) AS cnt FROM etl_accounts.accounts_clean GROUP BY country, account_type ORDER BY cnt DESC LIMIT 20;"></textarea>
+      <div class="qr-actions">
+        <button class="btn btn-primary" onclick="runQuery()">▶ Run Query</button>
+        <button class="btn" onclick="clearQuery()">✕ Clear</button>
+        <span id="qr-timing" style="font-size:11px;color:var(--muted);margin-left:8px"></span>
+      </div>
+      <div id="qr-result-wrap" style="display:none" class="qr-result">
+        <div class="qr-result-header">
+          <span id="qr-result-meta"></span>
+          <button class="btn" style="padding:3px 8px;font-size:10px" onclick="exportCsv()">⬇ CSV</button>
+        </div>
+        <div class="qr-result-body" id="qr-result-body"></div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Hive tables panel -->
+  <div class="card">
+    <div class="card-header"><div class="card-title">Hive Tables — etl_accounts</div></div>
+    <div class="grid-3" id="hive-tables-panel"></div>
+  </div>
+</div>
+
+</main>
+</div>
+
+<!-- ══ SCRIPT ═════════════════════════════════════════════════════════════════ -->
+<script>
+// ── API base ──────────────────────────────────────────────────────────────────
+const API = '';  // same origin; set to 'http://localhost:5050' for dev
+
+// ── State ────────────────────────────────────────────────────────────────────
+let state = { hive: false, pipeline: null, analytics: {} };
+let charts = {};
+let lastQueryRows = [];
+
+// ── Chart.js global defaults ──────────────────────────────────────────────────
+Chart.defaults.color = '#8892a4';
+Chart.defaults.borderColor = '#2a2d3e';
+Chart.defaults.plugins.legend.labels.boxWidth = 12;
+Chart.defaults.plugins.legend.labels.padding = 16;
+Chart.defaults.plugins.legend.position = 'bottom';
+
+const PALETTE = ['#6c63ff','#00d2ff','#22c55e','#f59e0b','#ef4444','#8b5cf6','#ec4899','#14b8a6','#f97316','#a3e635'];
+
+// ── Navigation ────────────────────────────────────────────────────────────────
+function showPage(id) {
+  document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  document.getElementById('page-' + id).classList.add('active');
+  event && event.currentTarget && event.currentTarget.classList.add('active');
+  // Lazy-load charts
+  const loader = pageLazyLoad[id];
+  if (loader) { loader(); delete pageLazyLoad[id]; }
+}
+
+// ── Utility ───────────────────────────────────────────────────────────────────
+const fmt = n => typeof n === 'number' ? n.toLocaleString() : (n ?? '—');
+const pct = n => typeof n === 'number' ? n.toFixed(1) + '%' : '—';
+
+async function apiFetch(path) {
+  try {
+    const r = await fetch(API + path);
+    if (!r.ok) throw new Error(r.statusText);
+    return await r.json();
+  } catch(e) {
+    console.warn('API error', path, e.message);
+    return null;
+  }
+}
+
+// ── Health check ──────────────────────────────────────────────────────────────
+async function checkHealth() {
+  const h = await apiFetch('/api/health');
+  const live = h && h.hive === 'connected';
+  state.hive = live;
+  const dot = document.getElementById('hive-dot');
+  const badge = document.getElementById('hive-badge');
+  const qrBadge = document.getElementById('qr-hive-status');
+  if (live) {
+    dot.className = 'status-dot dot-green';
+    badge.className = 'badge badge-live';  badge.textContent = '⬤ Hive Live';
+    if(qrBadge){qrBadge.className='badge badge-live';qrBadge.textContent='Hive Connected';}
+  } else {
+    dot.className = 'status-dot dot-yellow';
+    badge.className = 'badge badge-mock';  badge.textContent = '⬤ Mock Data';
+    if(qrBadge){qrBadge.className='badge badge-mock';qrBadge.textContent='Mock Mode';}
+  }
+}
+
+// ── Pipeline status ───────────────────────────────────────────────────────────
+async function loadPipelineStatus() {
+  const d = await apiFetch('/api/pipeline/status');
+  if (!d) return;
+  state.pipeline = d;
+  const r = d.latest_run || {};
+
+  document.getElementById('kpi-total').textContent   = fmt(r.total_records);
+  document.getElementById('kpi-passed').textContent  = fmt(r.dq_passed);
+  document.getElementById('kpi-pass-rate').textContent = 'Pass rate ' + pct(r.pass_rate_pct);
+  document.getElementById('kpi-failed').textContent  = fmt(r.dq_failed);
+  document.getElementById('kpi-runid').textContent   = (r.run_id || '—').replace('run_', '');
+  document.getElementById('kpi-runds').textContent   = r.run_ts || '—';
+
+  // DQ page
+  const dqRate = document.getElementById('dq-pass-rate');
+  const dqQ    = document.getElementById('dq-quarantine');
+  if(dqRate) dqRate.textContent = pct(r.pass_rate_pct);
+  if(dqQ)    dqQ.textContent    = fmt(r.dq_failed);
+
+  // Mini pipeline
+  renderMiniPipeline(d.stages || {});
+  // Full pipeline
+  renderFullPipeline(d.stages || {}, d.history || []);
+  // DQ donut
+  renderDQDonut(r);
+}
+
+// ── Mini pipeline ─────────────────────────────────────────────────────────────
+function renderMiniPipeline(stages) {
+  const el = document.getElementById('mini-pipeline');
+  if (!el) return;
+  const stageInfo = [
+    {key:'extract',   icon:'📥', color:'var(--accent2)'},
+    {key:'transform', icon:'⚙️',  color:'var(--accent)'},
+    {key:'load',      icon:'📤', color:'var(--green)'},
+  ];
+  let html = '<div style="display:flex;gap:0;align-items:center">';
+  stageInfo.forEach((s, i) => {
+    const info = stages[s.key] || {status:'pending',duration_secs:0};
+    const isPast = info.status === 'completed';
+    html += `<div style="flex:1;padding:12px;background:var(--surface2);border-radius:8px;border:1px solid ${isPast ? s.color : 'var(--border)'};opacity:${isPast ? 1 : .5}">
+      <div style="font-size:18px;margin-bottom:4px">${s.icon}</div>
+      <div style="font-size:12px;font-weight:600">${info.label || s.key}</div>
+      <div style="font-size:10px;color:${s.color};margin-top:2px">${isPast ? '✓ ' + info.duration_secs + 's' : 'pending'}</div>
+    </div>`;
+    if (i < stageInfo.length - 1) {
+      html += `<div style="font-size:18px;color:${isPast?s.color:'var(--border)'};padding:0 6px">→</div>`;
+    }
+  });
+  html += '</div>';
+  el.innerHTML = html;
+}
+
+// ── Full pipeline page ────────────────────────────────────────────────────────
+function renderFullPipeline(stages, history) {
+  const flow = document.getElementById('pipeline-flow-full');
+  if (!flow) return;
+
+  const stageInfo = [
+    {key:'extract',   icon:'📥', name:'Extract',   desc:'Read raw CSVs → Spark DataFrame\nSchema enforcement + null tagging'},
+    {key:'transform', icon:'⚙️', name:'Transform',  desc:'Cleanse → Validate (DQ) → Enrich\n9 DQ rules, 9 derived columns'},
+    {key:'load',      icon:'📤', name:'Load',       desc:'Write Hive ORC tables\nPartitioned by country + open_year'},
+  ];
+
+  let html = '';
+  stageInfo.forEach((s, i) => {
+    const info = stages[s.key] || {status:'completed', duration_secs:0};
+    const statusClass = info.status === 'completed' ? 'completed' : info.status === 'running' ? 'running' : 'pending';
+    const statusLabel = info.status === 'completed' ? 'Completed' : info.status === 'running' ? 'Running…' : 'Pending';
+    const statusCls   = 'status-' + (info.status || 'pending');
+    html += `<div class="stage">
+      <div class="stage-box ${statusClass}">
+        <div class="stage-icon">${s.icon}</div>
+        <div class="stage-name">${s.name}</div>
+        <div class="stage-status ${statusCls}">${statusLabel}</div>
+        <div class="stage-meta" style="white-space:pre-line;text-align:left;font-size:11px">${s.desc}</div>
+        ${info.duration_secs ? `<div style="margin-top:8px;font-size:11px;color:var(--green)">⏱ ${info.duration_secs}s</div>` : ''}
+      </div>
+    </div>`;
+    if (i < stageInfo.length - 1) {
+      html += `<div class="stage-arrow ${statusClass}">→</div>`;
+    }
+  });
+  flow.innerHTML = html;
+
+  // Stage detail cards
+  const detailEl = document.getElementById('stage-detail-cards');
+  if (detailEl) {
+    const details = [
+      {icon:'📥', name:'Extract', lines:['Source: /app/data/raw/*.csv','Format: CSV (10×100k chunks)','Schema: 20 string columns','+ ingestion_ts + source_file']},
+      {icon:'⚙️', name:'Transform', lines:['Stage 1: Cleanse (trim/normalize)','Stage 2: Validate (9 DQ rules)','Stage 3: Enrich (type cast + derive)','Split: DQ pass / quarantine']},
+      {icon:'📤', name:'Load', lines:['accounts_clean (ORC+Snappy)','accounts_quarantine (ORC+Snappy)','account_summary (rollup)','dq_metrics (append)']},
+    ];
+    detailEl.innerHTML = details.map(d => `
+      <div class="card">
+        <div class="card-header">
+          <div class="card-title">${d.icon} ${d.name}</div>
+        </div>
+        <ul style="list-style:none;display:flex;flex-direction:column;gap:6px">
+          ${d.lines.map(l => `<li style="font-size:12px;color:var(--muted);padding:6px 10px;background:var(--surface2);border-radius:6px">${l}</li>`).join('')}
+        </ul>
+      </div>`).join('');
+  }
+
+  // Run history
+  const histEl = document.getElementById('run-history-list');
+  if (histEl && history.length) {
+    histEl.innerHTML = history.map(r => `
+      <div class="run-row">
+        <div class="run-id">${r.run_id || '—'}</div>
+        <div class="run-ts">${r.run_ts || '—'}</div>
+        <div style="flex:1">
+          <div style="font-size:10px;color:var(--muted);margin-bottom:3px">Pass rate</div>
+          <div class="progress-bar-wrap"><div class="progress-bar progress-green" style="width:${r.pass_rate_pct||0}%"></div></div>
+        </div>
+        <div class="run-pass">${fmt(r.dq_passed)}</div>
+        <div class="run-rate">${pct(r.pass_rate_pct)}</div>
+      </div>`).join('');
+  }
+}
+
+// ── DQ donut ──────────────────────────────────────────────────────────────────
+function renderDQDonut(r) {
+  const ctx = document.getElementById('chart-dq-donut');
+  if (!ctx) return;
+  const passed = r.dq_passed || 950000;
+  const failed = r.dq_failed || 50000;
+  if (charts['dq-donut']) charts['dq-donut'].destroy();
+  charts['dq-donut'] = new Chart(ctx, {
+    type: 'doughnut',
+    data: {
+      labels: ['DQ Passed', 'DQ Failed (Quarantine)'],
+      datasets: [{
+        data: [passed, failed],
+        backgroundColor: ['rgba(34,197,94,.8)', 'rgba(239,68,68,.7)'],
+        borderColor: ['var(--green)','var(--red)'],
+        borderWidth: 1,
+      }]
+    },
+    options: {
+      cutout: '65%',
+      plugins: {
+        legend: { position:'bottom' },
+        tooltip: { callbacks: { label: ctx => ' ' + ctx.label + ': ' + fmt(ctx.raw) } }
+      }
+    }
+  });
+}
+
+// ── Analytics loaders ─────────────────────────────────────────────────────────
+async function loadAnalytics(key) {
+  if (state.analytics[key]) return state.analytics[key];
+  const d = await apiFetch('/api/analytics/' + key);
+  if (d) state.analytics[key] = d.data || [];
+  return state.analytics[key] || [];
+}
+
+// ── Overview charts ───────────────────────────────────────────────────────────
+async function renderOverviewCharts() {
+  const [tierData, riskData] = await Promise.all([
+    loadAnalytics('balance_tier_breakdown'),
+    loadAnalytics('risk_distribution'),
+  ]);
+
+  // Balance tier bar
+  const tierCtx = document.getElementById('chart-balance-tier');
+  if (tierCtx && tierData.length) {
+    if (charts['balance-tier']) charts['balance-tier'].destroy();
+    const order = ['NEGATIVE','LOW','MID','HIGH','PREMIUM'];
+    const sorted = order.map(t => tierData.find(d => d.balance_tier === t) || {balance_tier:t,accounts:0});
+    charts['balance-tier'] = new Chart(tierCtx, {
+      type: 'bar',
+      data: {
+        labels: sorted.map(d => d.balance_tier),
+        datasets: [{
+          label: 'Accounts',
+          data: sorted.map(d => d.accounts || d.account_count || 0),
+          backgroundColor: ['rgba(239,68,68,.7)','rgba(245,158,11,.7)','rgba(108,99,255,.7)','rgba(0,210,255,.7)','rgba(34,197,94,.7)'],
+          borderRadius: 6,
+        }]
+      },
+      options: { plugins:{legend:{display:false}}, scales:{y:{grid:{color:'rgba(42,45,62,.8)'}},x:{grid:{display:false}}} }
+    });
+  }
+
+  // Risk band polar / pie
+  const riskCtx = document.getElementById('chart-risk-band');
+  if (riskCtx && riskData.length) {
+    if (charts['risk-band']) charts['risk-band'].destroy();
+    charts['risk-band'] = new Chart(riskCtx, {
+      type: 'polarArea',
+      data: {
+        labels: riskData.map(d => d.risk_band),
+        datasets: [{
+          data: riskData.map(d => d.account_count),
+          backgroundColor: ['rgba(34,197,94,.6)','rgba(245,158,11,.6)','rgba(239,68,68,.6)','rgba(220,38,38,.8)','rgba(136,146,164,.4)'],
+          borderColor: ['var(--green)','var(--yellow)','var(--red)','#dc2626','var(--muted)'],
+          borderWidth: 1,
+        }]
+      },
+      options: { plugins:{legend:{position:'bottom'}} }
+    });
+  }
+}
+
+// ── Accounts page charts ──────────────────────────────────────────────────────
+async function renderAccountsCharts() {
+  const [distData, monthlyData, cityData] = await Promise.all([
+    loadAnalytics('account_distribution'),
+    loadAnalytics('monthly_trend'),
+    loadAnalytics('top_cities'),
+  ]);
+
+  // Account type donut
+  const typeCtx = document.getElementById('chart-acct-type');
+  if (typeCtx && distData.length) {
+    const byType = {};
+    distData.forEach(d => { byType[d.account_type] = (byType[d.account_type]||0) + (d.account_count||0); });
+    if (charts['acct-type']) charts['acct-type'].destroy();
+    charts['acct-type'] = new Chart(typeCtx, {
+      type: 'doughnut',
+      data: {
+        labels: Object.keys(byType),
+        datasets: [{ data: Object.values(byType), backgroundColor: PALETTE, borderWidth: 1 }]
+      },
+      options: { cutout:'55%' }
+    });
+  }
+
+  // Monthly trend line
+  const monthCtx = document.getElementById('chart-monthly');
+  if (monthCtx && monthlyData.length) {
+    // Aggregate across types
+    const monthly = {};
+    monthlyData.forEach(d => {
+      const k = `${d.open_year}-${String(d.open_month).padStart(2,'0')}`;
+      monthly[k] = (monthly[k]||0) + (d.new_accounts||0);
+    });
+    const sorted = Object.entries(monthly).sort((a,b)=>a[0].localeCompare(b[0])).slice(-24);
+    if (charts['monthly']) charts['monthly'].destroy();
+    charts['monthly'] = new Chart(monthCtx, {
+      type: 'line',
+      data: {
+        labels: sorted.map(([k]) => k),
+        datasets: [{
+          label: 'New Accounts',
+          data: sorted.map(([,v]) => v),
+          borderColor: 'var(--accent)',
+          backgroundColor: 'rgba(108,99,255,.08)',
+          fill: true,
+          tension: 0.4,
+          pointRadius: 2,
+        }]
+      },
+      options: { plugins:{legend:{display:false}}, scales:{y:{grid:{color:'rgba(42,45,62,.8)'}},x:{grid:{display:false},ticks:{maxTicksLimit:8}}} }
+    });
+  }
+
+  // City table
+  const cityEl = document.getElementById('city-table');
+  if (cityEl && cityData.length) {
+    cityEl.innerHTML = `<div class="table-wrap"><table>
+      <thead><tr><th>#</th><th>City</th><th>Country</th><th>Accounts</th><th>Total Deposits (M)</th><th>Avg Balance</th></tr></thead>
+      <tbody>${cityData.slice(0,10).map((d,i) => `
+        <tr>
+          <td style="color:var(--muted)">${i+1}</td>
+          <td style="font-weight:600">${d.city}</td>
+          <td><span class="pill" style="background:rgba(108,99,255,.15);color:var(--accent)">${d.country}</span></td>
+          <td>${fmt(d.accounts)}</td>
+          <td style="color:var(--green)">$${fmt(d.total_deposits_M)}M</td>
+          <td>$${fmt(Math.round(d.avg_balance||0))}</td>
+        </tr>`).join('')}
+      </tbody></table></div>`;
+  }
+}
+
+// ── Risk & Balances charts ────────────────────────────────────────────────────
+async function renderRiskCharts() {
+  const [kycData, overdData, dqData] = await Promise.all([
+    loadAnalytics('kyc_compliance'),
+    loadAnalytics('overdrawn_accounts'),
+    loadAnalytics('dq_rule_failures'),
+  ]);
+
+  // KYC horizontal bar
+  const kycCtx = document.getElementById('chart-kyc');
+  if (kycCtx && kycData.length) {
+    const sorted = [...kycData].sort((a,b) => a.kyc_rate_pct - b.kyc_rate_pct);
+    if (charts['kyc']) charts['kyc'].destroy();
+    charts['kyc'] = new Chart(kycCtx, {
+      type: 'bar',
+      data: {
+        labels: sorted.map(d => d.country),
+        datasets: [
+          { label: 'Verified %', data: sorted.map(d => d.kyc_rate_pct), backgroundColor: 'rgba(34,197,94,.7)', borderRadius:4 },
+        ]
+      },
+      options: {
+        indexAxis: 'y',
+        plugins: { legend:{display:false} },
+        scales: {
+          x: { max:100, grid:{color:'rgba(42,45,62,.8)'}, ticks:{callback:v=>v+'%'} },
+          y: { grid:{display:false} }
+        }
+      }
+    });
+  }
+
+  // Overdrawn bar
+  const ovCtx = document.getElementById('chart-overdrawn');
+  if (ovCtx && overdData.length) {
+    if (charts['overdrawn']) charts['overdrawn'].destroy();
+    charts['overdrawn'] = new Chart(ovCtx, {
+      type: 'bar',
+      data: {
+        labels: overdData.map(d => `${d.country}·${d.account_type}`),
+        datasets: [{
+          label: 'Overdrawn Accounts',
+          data: overdData.map(d => d.overdrawn_count),
+          backgroundColor: 'rgba(239,68,68,.7)',
+          borderRadius: 4,
+        }]
+      },
+      options: { plugins:{legend:{display:false}}, scales:{y:{grid:{color:'rgba(42,45,62,.8)'}},x:{grid:{display:false}}} }
+    });
+  }
+
+  // KYC detail table
+  const kycTable = document.getElementById('kyc-detail-table');
+  if (kycTable && kycData.length) {
+    const sorted2 = [...kycData].sort((a,b) => b.kyc_rate_pct - a.kyc_rate_pct);
+    kycTable.innerHTML = `<div class="table-wrap"><table>
+      <thead><tr><th>Country</th><th>Total Accounts</th><th>KYC Verified</th><th>Not Verified</th><th>Rate</th><th></th></tr></thead>
+      <tbody>${sorted2.map(d => {
+        const pctVal = d.kyc_rate_pct || 0;
+        const col = pctVal >= 90 ? 'var(--green)' : pctVal >= 75 ? 'var(--yellow)' : 'var(--red)';
+        return `<tr>
+          <td><span class="pill" style="background:rgba(108,99,255,.15);color:var(--accent)">${d.country}</span></td>
+          <td>${fmt(d.total)}</td>
+          <td style="color:var(--green)">${fmt(d.verified)}</td>
+          <td style="color:var(--red)">${fmt((d.total||0)-(d.verified||0))}</td>
+          <td style="font-weight:700;color:${col}">${pct(pctVal)}</td>
+          <td style="min-width:120px"><div class="progress-bar-wrap"><div class="progress-bar" style="width:${pctVal}%;background:${col}"></div></div></td>
+        </tr>`;
+      }).join('')}</tbody></table></div>`;
+  }
+
+  // DQ rules breakdown (DQ page)
+  const dqRulesEl = document.getElementById('dq-rules-display');
+  if (dqRulesEl && dqData.length) {
+    const maxFail = Math.max(...dqData.map(d => d.failures || 0), 1);
+    dqRulesEl.innerHTML = dqData.map(d => {
+      const pctFail = (d.failures / maxFail * 100);
+      const cls = pctFail > 60 ? 'fail' : pctFail > 30 ? 'warn' : '';
+      return `<div class="dq-rule">
+        <div class="dq-rule-name">${d.rule}</div>
+        <div class="dq-rule-bar-wrap"><div class="dq-rule-bar ${cls}" style="width:${pctFail}%"></div></div>
+        <div class="dq-rule-count">${fmt(d.failures)}</div>
+        <div class="dq-rule-pass" style="color:${cls==='fail'?'var(--red)':cls==='warn'?'var(--yellow)':'var(--green)'}">${cls==='fail'?'WARN':cls==='warn'?'OK':'PASS'}</div>
+      </div>`;
+    }).join('');
+  }
+
+  // DQ rule failures chart
+  const dqChartCtx = document.getElementById('chart-dq-rules');
+  if (dqChartCtx && dqData.length) {
+    if (charts['dq-rules']) charts['dq-rules'].destroy();
+    charts['dq-rules'] = new Chart(dqChartCtx, {
+      type: 'bar',
+      data: {
+        labels: dqData.map(d => d.rule.replace('dq_valid_','')),
+        datasets: [{
+          label: 'Failures',
+          data: dqData.map(d => d.failures),
+          backgroundColor: ['rgba(239,68,68,.8)','rgba(245,158,11,.7)','rgba(245,158,11,.7)','rgba(108,99,255,.6)','rgba(108,99,255,.6)'],
+          borderRadius: 4,
+        }]
+      },
+      options: {
+        indexAxis: 'y',
+        plugins:{legend:{display:false}},
+        scales:{ x:{grid:{color:'rgba(42,45,62,.8)'}}, y:{grid:{display:false}} }
+      }
+    });
+  }
+}
+
+// ── Geography charts ──────────────────────────────────────────────────────────
+async function renderGeoCharts() {
+  const distData = await loadAnalytics('account_distribution');
+
+  const byCountry = {};
+  distData.forEach(d => {
+    if (!byCountry[d.country]) byCountry[d.country] = { cnt:0, bal:0 };
+    byCountry[d.country].cnt += d.account_count || 0;
+    byCountry[d.country].bal += d.total_balance_M || 0;
+  });
+  const countries = Object.keys(byCountry);
+  const counts    = countries.map(c => byCountry[c].cnt);
+  const bals      = countries.map(c => Math.round(byCountry[c].bal * 100) / 100);
+
+  const cCtx = document.getElementById('chart-country');
+  if (cCtx) {
+    if (charts['country']) charts['country'].destroy();
+    charts['country'] = new Chart(cCtx, {
+      type: 'doughnut',
+      data: {
+        labels: countries,
+        datasets:[{data:counts,backgroundColor:PALETTE,borderWidth:1}]
+      },
+      options: { cutout:'50%' }
+    });
+  }
+
+  const bCtx = document.getElementById('chart-country-balance');
+  if (bCtx) {
+    if (charts['country-balance']) charts['country-balance'].destroy();
+    charts['country-balance'] = new Chart(bCtx, {
+      type: 'bar',
+      data: {
+        labels: countries,
+        datasets:[{
+          label:'Total Balance (M)',
+          data: bals,
+          backgroundColor: countries.map((_,i) => PALETTE[i % PALETTE.length] + 'bb'),
+          borderRadius: 6,
+        }]
+      },
+      options:{plugins:{legend:{display:false}},scales:{y:{grid:{color:'rgba(42,45,62,.8)'}},x:{grid:{display:false}}}}
+    });
+  }
+
+  // Geo table
+  const geoEl = document.getElementById('geo-table');
+  if (geoEl) {
+    const rows = countries.map((c,i) => ({country:c, accounts:counts[i], balance_M:bals[i]}))
+                          .sort((a,b) => b.accounts - a.accounts);
+    geoEl.innerHTML = `<div class="table-wrap"><table>
+      <thead><tr><th>Country</th><th>Accounts</th><th>Total Balance (M)</th><th>Share</th></tr></thead>
+      <tbody>${rows.map(r => {
+        const total = rows.reduce((s,x) => s+x.accounts,0);
+        const pctV  = (r.accounts/total*100).toFixed(1);
+        return `<tr>
+          <td><span class="pill" style="background:rgba(108,99,255,.15);color:var(--accent)">${r.country}</span></td>
+          <td>${fmt(r.accounts)}</td>
+          <td style="color:var(--green)">$${fmt(r.balance_M)}M</td>
+          <td><div style="display:flex;align-items:center;gap:8px">
+            <div class="progress-bar-wrap" style="flex:1"><div class="progress-bar progress-blue" style="width:${pctV}%"></div></div>
+            <span style="font-size:11px;color:var(--muted);width:36px">${pctV}%</span>
+          </div></td>
+        </tr>`;
+      }).join('')}</tbody></table></div>`;
+  }
+}
+
+// ── Hive tables panel ─────────────────────────────────────────────────────────
+async function loadHiveTables() {
+  const d = await apiFetch('/api/tables');
+  const tables = (d && d.tables) || ['accounts_clean','accounts_quarantine','account_summary','dq_metrics'];
+  const info = {
+    'accounts_clean':      { icon:'✅', desc:'DQ-passed enriched records\nPartitioned: country, open_year\nFormat: ORC + Snappy' },
+    'accounts_quarantine': { icon:'🔴', desc:'DQ-failed records + flags\nPartitioned: open_year\nFormat: ORC + Snappy' },
+    'account_summary':     { icon:'📊', desc:'Pre-aggregated rollup\nRefreshed each ETL run\nFormat: ORC + Snappy' },
+    'dq_metrics':          { icon:'📋', desc:'DQ run history (append)\nOne row per pipeline run\nFormat: ORC + Snappy' },
+  };
+  const el = document.getElementById('hive-tables-panel');
+  if (el) {
+    el.innerHTML = tables.map(t => {
+      const inf = info[t] || { icon:'📁', desc:'' };
+      return `<div class="card" style="margin-bottom:0;cursor:pointer" onclick="setPresetFromTable('${t}')">
+        <div style="font-size:22px;margin-bottom:8px">${inf.icon}</div>
+        <div style="font-size:13px;font-weight:700;margin-bottom:4px">etl_accounts.${t}</div>
+        <div style="font-size:11px;color:var(--muted);white-space:pre-line">${inf.desc}</div>
+        <div style="margin-top:10px;font-size:11px;color:var(--accent)">▶ Click to query →</div>
+      </div>`;
+    }).join('');
+  }
+}
+
+function setPresetFromTable(table) {
+  showPage('query');
+  document.querySelectorAll('.nav-item').forEach(n => n.classList.remove('active'));
+  document.querySelectorAll('.nav-item')[7]?.classList.add('active');
+  document.getElementById('sql-input').value =
+    `SELECT *\nFROM etl_accounts.${table}\nLIMIT 50;`;
+}
+
+// ── SQL preset queries ────────────────────────────────────────────────────────
+const PRESETS = {
+  balance_tier: `SELECT balance_tier,
+       COUNT(*) AS accounts,
+       ROUND(100.0 * COUNT(*) / SUM(COUNT(*)) OVER(), 2) AS pct_of_total,
+       ROUND(AVG(balance), 2) AS avg_balance,
+       ROUND(MIN(balance), 2) AS min_balance,
+       ROUND(MAX(balance), 2) AS max_balance
+FROM etl_accounts.accounts_clean
+GROUP BY balance_tier
+ORDER BY accounts DESC;`,
+
+  risk: `SELECT risk_band, account_type,
+       COUNT(*) AS accounts,
+       ROUND(AVG(balance), 2) AS avg_balance,
+       SUM(CAST(is_overdrawn AS INT)) AS overdrawn_count
+FROM etl_accounts.accounts_clean
+WHERE risk_band != 'UNKNOWN'
+GROUP BY risk_band, account_type
+ORDER BY risk_band, accounts DESC;`,
+
+  kyc: `SELECT country,
+       COUNT(*) AS total_accounts,
+       SUM(CAST(kyc_verified AS INT)) AS kyc_verified_count,
+       ROUND(100.0 * SUM(CAST(kyc_verified AS INT)) / COUNT(*), 1) AS kyc_rate_pct
+FROM etl_accounts.accounts_clean
+WHERE kyc_verified IS NOT NULL
+GROUP BY country
+ORDER BY kyc_rate_pct ASC;`,
+
+  overdrawn: `SELECT country, account_type,
+       COUNT(*) AS overdrawn_count,
+       ROUND(AVG(balance), 2) AS avg_overdrawn_balance,
+       ROUND(MIN(balance), 2) AS worst_balance
+FROM etl_accounts.accounts_clean
+WHERE is_overdrawn = TRUE
+GROUP BY country, account_type
+ORDER BY overdrawn_count DESC;`,
+
+  monthly: `SELECT open_year, open_month,
+       COUNT(*) AS new_accounts,
+       ROUND(AVG(balance), 2) AS avg_initial_balance
+FROM etl_accounts.accounts_clean
+GROUP BY open_year, open_month
+ORDER BY open_year, open_month;`,
+
+  dq: `SELECT run_id, run_ts,
+       total_records, dq_passed, dq_failed,
+       ROUND(pass_rate_pct, 2) AS pass_rate_pct
+FROM etl_accounts.dq_metrics
+ORDER BY run_ts DESC
+LIMIT 10;`,
+
+  top_cities: `SELECT city, country,
+       COUNT(*) AS accounts,
+       ROUND(SUM(balance) / 1e6, 2) AS total_deposits_M,
+       ROUND(AVG(balance), 2) AS avg_balance
+FROM etl_accounts.accounts_clean
+WHERE account_type IN ('SAVINGS', 'CHECKING') AND balance > 0
+GROUP BY city, country
+ORDER BY total_deposits_M DESC
+LIMIT 10;`,
+
+  custom: `-- Write your own HiveQL here\nSELECT country, account_type, COUNT(*) AS cnt,\n       ROUND(AVG(balance), 2) AS avg_balance\nFROM etl_accounts.accounts_clean\nGROUP BY country, account_type\nORDER BY cnt DESC\nLIMIT 20;`,
+};
+
+function setPreset(key) {
+  document.querySelectorAll('.qr-preset').forEach(b => b.classList.remove('active'));
+  event.currentTarget.classList.add('active');
+  document.getElementById('sql-input').value = PRESETS[key] || '';
+  document.getElementById('qr-result-wrap').style.display = 'none';
+}
+
+// ── Run query ─────────────────────────────────────────────────────────────────
+async function runQuery() {
+  const sql = document.getElementById('sql-input').value.trim();
+  if (!sql) return;
+  const wrap = document.getElementById('qr-result-wrap');
+  const body = document.getElementById('qr-result-body');
+  const meta = document.getElementById('qr-result-meta');
+  const timing = document.getElementById('qr-timing');
+  wrap.style.display = 'block';
+  body.innerHTML = '<div class="qr-loading"><span class="loading-spin"></span> Running…</div>';
+  const t0 = Date.now();
+  try {
+    const r = await fetch(API + '/api/query', {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({sql}),
+    });
+    const d = await r.json();
+    const elapsed = ((Date.now() - t0)/1000).toFixed(2);
+    timing.textContent = `⏱ ${elapsed}s`;
+    if (d.error) {
+      body.innerHTML = `<div class="qr-error">Error: ${d.error}</div>`;
+      meta.textContent = 'Error';
+    } else {
+      lastQueryRows = d.rows || [];
+      meta.textContent = `${d.count ?? d.rows?.length ?? 0} rows`;
+      if (!d.columns || !d.rows?.length) {
+        body.innerHTML = '<div class="qr-empty">No results returned.</div>';
+      } else {
+        body.innerHTML = buildTable(d.columns, d.rows);
+      }
+    }
+  } catch(e) {
+    body.innerHTML = `<div class="qr-error">Network error: ${e.message}</div>`;
+  }
+}
+
+function buildTable(cols, rows) {
+  return `<table>
+    <thead><tr>${cols.map(c => `<th>${c}</th>`).join('')}</tr></thead>
+    <tbody>${rows.slice(0,200).map(row =>
+      `<tr>${row.map(v => `<td>${v === null ? '<em style="color:var(--muted)">null</em>' : v}</td>`).join('')}</tr>`
+    ).join('')}</tbody>
+  </table>`;
+}
+
+function clearQuery() {
+  document.getElementById('sql-input').value = '';
+  document.getElementById('qr-result-wrap').style.display = 'none';
+  document.getElementById('qr-timing').textContent = '';
+}
+
+function exportCsv() {
+  if (!lastQueryRows.length) return;
+  const csv = lastQueryRows.map(r => r.join(',')).join('\n');
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([csv], {type:'text/csv'}));
+  a.download = 'query_result.csv';
+  a.click();
+}
+
+// ── Lazy page loaders ─────────────────────────────────────────────────────────
+const pageLazyLoad = {
+  accounts: renderAccountsCharts,
+  risk:     renderRiskCharts,
+  geo:      renderGeoCharts,
+  query:    loadHiveTables,
+};
+
+// ── Refresh all ───────────────────────────────────────────────────────────────
+async function refreshAll() {
+  state.analytics = {};
+  await Promise.all([checkHealth(), loadPipelineStatus()]);
+  await renderOverviewCharts();
+}
+
+// ── Init ──────────────────────────────────────────────────────────────────────
+(async () => {
+  await checkHealth();
+  await loadPipelineStatus();
+  await renderOverviewCharts();
+  // Kick off DQ data in background for DQ page
+  loadAnalytics('dq_rule_failures').then(() => renderRiskCharts());
+})();
+</script>
+</body>
+</html>

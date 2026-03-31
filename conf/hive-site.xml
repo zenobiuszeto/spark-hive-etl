@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<?xml-stylesheet type="text/xsl" href="configuration.xsl"?>
+<!--
+  Hive configuration for the ETL sample application.
+  Connects to PostgreSQL as the metastore backend.
+-->
+<configuration>
+
+  <!-- ── Metastore JDBC (PostgreSQL) ─────────────────────────────────────── -->
+  <property>
+    <name>javax.jdo.option.ConnectionURL</name>
+    <value>jdbc:postgresql://postgres:5432/metastore</value>
+    <description>JDBC URL for the Hive metastore backend database</description>
+  </property>
+  <property>
+    <name>javax.jdo.option.ConnectionDriverName</name>
+    <value>org.postgresql.Driver</value>
+  </property>
+  <property>
+    <name>javax.jdo.option.ConnectionUserName</name>
+    <value>hive</value>
+  </property>
+  <property>
+    <name>javax.jdo.option.ConnectionPassword</name>
+    <value>hivepassword</value>
+  </property>
+
+  <!-- ── Metastore service URI ────────────────────────────────────────────── -->
+  <property>
+    <name>hive.metastore.uris</name>
+    <value>thrift://hive-metastore:9083</value>
+    <description>Thrift URI for HiveMetastore</description>
+  </property>
+
+  <!-- ── Warehouse location ───────────────────────────────────────────────── -->
+  <property>
+    <name>hive.metastore.warehouse.dir</name>
+    <value>/opt/hive/data/warehouse</value>
+  </property>
+  <property>
+    <name>hive.metastore.warehouse.external.dir</name>
+    <value>/opt/hive/data/warehouse/external</value>
+  </property>
+
+  <!-- ── Schema auto-creation ─────────────────────────────────────────────── -->
+  <property>
+    <name>datanucleus.schema.autoCreateAll</name>
+    <value>true</value>
+  </property>
+  <property>
+    <name>hive.metastore.schema.verification</name>
+    <value>false</value>
+  </property>
+
+  <!-- ── DataNucleus validation (disable to avoid pg_am.amcanorder query on PG11+) -->
+  <property>
+    <name>datanucleus.schema.validateTables</name>
+    <value>false</value>
+  </property>
+  <property>
+    <name>datanucleus.schema.validateConstraints</name>
+    <value>false</value>
+  </property>
+  <property>
+    <name>datanucleus.schema.validateColumns</name>
+    <value>false</value>
+  </property>
+
+  <!-- ── HiveServer2 ──────────────────────────────────────────────────────── -->
+  <property>
+    <name>hive.server2.enable.doAs</name>
+    <value>false</value>
+  </property>
+  <property>
+    <name>hive.server2.thrift.port</name>
+    <value>10000</value>
+  </property>
+  <property>
+    <name>hive.server2.webui.port</name>
+    <value>10002</value>
+  </property>
+
+  <!-- ── Execution engine ─────────────────────────────────────────────────── -->
+  <property>
+    <name>hive.execution.engine</name>
+    <value>spark</value>
+    <description>Use Spark as the Hive execution engine</description>
+  </property>
+
+  <!-- ── Dynamic partitioning ─────────────────────────────────────────────── -->
+  <property>
+    <name>hive.exec.dynamic.partition</name>
+    <value>true</value>
+  </property>
+  <property>
+    <name>hive.exec.dynamic.partition.mode</name>
+    <value>nonstrict</value>
+  </property>
+  <property>
+    <name>hive.exec.max.dynamic.partitions</name>
+    <value>1000</value>
+  </property>
+
+  <!-- ── Stats & optimization ─────────────────────────────────────────────── -->
+  <property>
+    <name>hive.stats.autogather</name>
+    <value>true</value>
+  </property>
+  <property>
+    <name>hive.vectorized.execution.enabled</name>
+    <value>true</value>
+  </property>
+
+</configuration>

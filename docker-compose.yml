@@ -1,0 +1,223 @@
+version: "3.8"
+
+# ─────────────────────────────────────────────────────────────────────────────
+#  Spark + Hive ETL Stack
+#  Services: postgres (metastore DB) | hive-metastore | hiveserver2
+#            spark-master | spark-worker | etl-runner | dashboard
+# ─────────────────────────────────────────────────────────────────────────────
+
+networks:
+  etl-net:
+    driver: bridge
+    name: etl-net
+
+volumes:
+  postgres-data:
+  hive-warehouse:
+  spark-logs:
+
+services:
+
+  # ── Hive Metastore backend ──────────────────────────────────────────────────
+  postgres:
+    image: postgres:15-alpine
+    container_name: etl-postgres
+    networks: [etl-net]
+    environment:
+      POSTGRES_DB: metastore
+      POSTGRES_USER: hive
+      POSTGRES_PASSWORD: hivepassword
+      POSTGRES_HOST_AUTH_METHOD: md5
+      POSTGRES_INITDB_ARGS: "--auth-host=md5 --auth-local=md5"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hive -d metastore"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+  # ── Hive Metastore service ──────────────────────────────────────────────────
+  hive-metastore:
+    image: apache/hive:3.1.3
+    container_name: etl-hive-metastore
+    networks: [etl-net]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      SERVICE_NAME: metastore
+      DB_DRIVER: postgres
+      # IS_RESUME=true skips schematool -initSchema on restart (set after first successful start)
+      IS_RESUME: "true"
+      # Metastore connection
+      HIVE_METASTORE_URI: thrift://hive-metastore:9083
+      # JDBC overrides (picked up by hive-site.xml inside image)
+      HIVE_METASTORE_DB_TYPE: postgres
+      POSTGRES_METASTORE_HOST: postgres
+      POSTGRES_METASTORE_PORT: "5432"
+      POSTGRES_METASTORE_DB: metastore
+      POSTGRES_METASTORE_USER: hive
+      POSTGRES_METASTORE_PASSWORD: hivepassword
+      # S3/local warehouse
+      HIVE_WAREHOUSE_DIR: /opt/hive/data/warehouse
+    # Wrap entrypoint to ensure warehouse is recursively world-writable for Spark workers
+    entrypoint: ["bash", "-c", "chmod -R 1777 /opt/hive/data/warehouse && /entrypoint.sh"]
+    volumes:
+      - hive-warehouse:/opt/hive/data/warehouse
+      - ./conf/hive-site.xml:/opt/hive/conf/hive-site.xml:ro
+      # Override the bundled postgresql-9.4 JDBC driver with a modern 42.x driver
+      # that does not reference the pg_am.amcanorder column removed in PostgreSQL 10+
+      - ./lib/postgresql-42.7.4.jar:/opt/hive/lib/postgresql-9.4.1208.jre7.jar:ro
+    ports:
+      - "9083:9083"
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/localhost/9083"]
+      interval: 15s
+      timeout: 10s
+      retries: 15
+      start_period: 120s
+
+  # ── HiveServer2 ─────────────────────────────────────────────────────────────
+  hiveserver2:
+    image: apache/hive:3.1.3
+    container_name: etl-hiveserver2
+    networks: [etl-net]
+    depends_on:
+      hive-metastore:
+        condition: service_healthy
+    environment:
+      SERVICE_NAME: hiveserver2
+      IS_RESUME: "true"
+      HIVE_METASTORE_URI: thrift://hive-metastore:9083
+      HIVE_WAREHOUSE_DIR: /opt/hive/data/warehouse
+    volumes:
+      - hive-warehouse:/opt/hive/data/warehouse
+      - ./conf/hive-site.xml:/opt/hive/conf/hive-site.xml:ro
+      # Override the bundled postgresql-9.4 JDBC driver with a modern 42.x driver
+      - ./lib/postgresql-42.7.4.jar:/opt/hive/lib/postgresql-9.4.1208.jre7.jar:ro
+    ports:
+      - "10000:10000"   # JDBC/Thrift
+      - "10002:10002"   # Web UI
+    healthcheck:
+      test: ["CMD", "bash", "-c", "</dev/tcp/localhost/10000"]
+      interval: 15s
+      timeout: 10s
+      retries: 20
+      start_period: 600s
+
+  # ── Spark Master ─────────────────────────────────────────────────────────────
+  spark-master:
+    image: bitnamilegacy/spark:3.5
+    container_name: etl-spark-master
+    networks: [etl-net]
+    environment:
+      SPARK_MODE: master
+      SPARK_RPC_AUTHENTICATION_ENABLED: "no"
+      SPARK_RPC_ENCRYPTION_ENABLED: "no"
+      SPARK_LOCAL_STORAGE_ENCRYPTION_ENABLED: "no"
+      SPARK_SSL_ENABLED: "no"
+      SPARK_MASTER_WEBUI_PORT: "8080"
+    volumes:
+      - spark-logs:/opt/bitnami/spark/logs
+      - ./src:/app/src:ro
+      - ./sql:/app/sql:ro
+      - ./conf/spark-defaults.conf:/opt/bitnami/spark/conf/spark-defaults.conf:ro
+      - hive-warehouse:/opt/hive/data/warehouse
+    ports:
+      - "8080:8080"   # Spark Master Web UI
+      - "7077:7077"   # Spark cluster port
+
+  # ── Spark Worker ─────────────────────────────────────────────────────────────
+  spark-worker:
+    image: bitnamilegacy/spark:3.5
+    container_name: etl-spark-worker
+    networks: [etl-net]
+    depends_on: [spark-master]
+    environment:
+      SPARK_MODE: worker
+      SPARK_MASTER_URL: spark://spark-master:7077
+      SPARK_WORKER_MEMORY: 2G
+      SPARK_WORKER_CORES: "2"
+      SPARK_RPC_AUTHENTICATION_ENABLED: "no"
+      SPARK_RPC_ENCRYPTION_ENABLED: "no"
+      SPARK_LOCAL_STORAGE_ENCRYPTION_ENABLED: "no"
+      SPARK_SSL_ENABLED: "no"
+    volumes:
+      - spark-logs:/opt/bitnami/spark/logs
+      - ./src:/app/src:ro
+      - ./data:/app/data
+      - hive-warehouse:/opt/hive/data/warehouse
+    ports:
+      - "8081:8081"   # Worker Web UI
+  etl-runner:
+    image: bitnamilegacy/spark:3.5
+    container_name: etl-runner
+    networks: [etl-net]
+    depends_on:
+      hive-metastore:
+        condition: service_healthy
+      spark-master:
+        condition: service_started
+      spark-worker:
+        condition: service_started
+    environment:
+      SPARK_MASTER_URL: spark://spark-master:7077
+      HIVE_METASTORE_URI: thrift://hive-metastore:9083
+      HIVE_WAREHOUSE_DIR: /opt/hive/data/warehouse
+      ETL_NUM_ACCOUNTS: "1000000"
+      ETL_PARALLELISM: "8"
+    volumes:
+      - ./src:/app/src
+      - ./sql:/app/sql
+      - ./data:/app/data
+      - ./conf/spark-defaults.conf:/opt/bitnami/spark/conf/spark-defaults.conf:ro
+      - ./conf/hive-site.xml:/opt/hive/conf/hive-site.xml:ro
+      - hive-warehouse:/opt/hive/data/warehouse
+    working_dir: /app
+    command: >
+      bash -c "
+        pip install faker --quiet &&
+        echo '=== Generating synthetic data ===' &&
+        python src/generate_data.py &&
+        echo '=== Running ETL pipeline ===' &&
+        /opt/bitnami/spark/bin/spark-submit
+          --master spark://spark-master:7077
+          --conf spark.hadoop.hive.metastore.uris=thrift://hive-metastore:9083
+          --conf spark.sql.warehouse.dir=/opt/hive/data/warehouse
+          --conf spark.sql.catalogImplementation=hive
+          --jars /opt/bitnami/spark/jars/hive-exec-3.1.3.jar
+          src/pipeline.py
+      "
+
+  # ── ETL Dashboard (Flask + Chart.js web UI) ─────────────────────────────────
+  dashboard:
+    image: python:3.11-slim
+    container_name: etl-dashboard
+    networks: [etl-net]
+    depends_on:
+      hive-metastore:
+        condition: service_healthy
+    environment:
+      HIVE_HOST: hiveserver2
+      HIVE_PORT: "10000"
+      HIVE_DB: etl_accounts
+      DASHBOARD_PORT: "5050"
+      # Set HIVE_MOCK=true to serve mock data without a live Hive connection
+      HIVE_MOCK: "false"
+    volumes:
+      - ./dashboard:/app/dashboard
+    working_dir: /app/dashboard
+    command: >
+      bash -c "
+        pip install flask flask-cors pyhive[hive] thrift thrift-sasl --quiet &&
+        python app.py
+      "
+    ports:
+      - "5050:5050"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:5050/api/health || exit 1"]
+      interval: 20s
+      timeout: 5s
+      retries: 5
+      start_period: 30s

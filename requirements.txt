@@ -1,0 +1,5 @@
+# Python dependencies for local development / testing
+# (Inside Docker, these are installed at runtime)
+
+pyspark==3.5.1
+faker==24.9.0
